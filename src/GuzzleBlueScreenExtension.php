@@ -9,6 +9,7 @@ use GuzzleHttp\Exception\RequestException;
 use Nette\DI\CompilerExtension;
 use Nette\PhpGenerator\ClassType;
 use Psr\Http\Message\MessageInterface;
+use Tracy\Dumper;
 
 class GuzzleBlueScreenExtension extends CompilerExtension
 {
@@ -38,81 +39,87 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 	}
 
 
-	public static function renderException(?\Throwable $e)
+	public static function renderException(?\Throwable $e): ?array
 	{
 		if ($e instanceof RequestException || $e instanceof ConnectException) {
 			$request = $e->getRequest();
 			$response = $e instanceof RequestException ? $e->getResponse() : null;
-			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p>' . self::formatHeaders($request);
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Reqest body:</b></p>' . self::formatBody($request);
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p>' . self::formatHeaders($response);
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response body:</b></p>' . self::formatBody($response);
+			$methodLine = $request->getMethod() . ' ' . $request->getUri()->getPath() . ' HTTP/' . $request->getProtocolVersion() . " \n";
+			$statusLine = $response ? $response->getStatusCode() . ' ' . $response->getReasonPhrase() . "\n" : '';
+			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p><pre class="code">' . $methodLine . self::formatHeaders($request) . '</pre>';
+			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Reqest body:</b></p><pre class="code">' . self::formatBody($request) . '</pre>';
+			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p><pre class="code">' . $statusLine . self::formatHeaders($response) . '</pre>';
+			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response body:</b></p><pre class="code">' . self::formatBody($response) . '</pre>';
+			if ($e->getHandlerContext()) {
+				$panel .= '<p><b>Handler context:</b></p>' . Dumper::toHtml($e->getHandlerContext());
+			}
 			return ['tab' => 'Guzzle', 'panel' => $panel];
 		}
 		return null;
 	}
 
 
-	public static function formatHeaders(?MessageInterface $message)
+	public static function formatHeaders(?MessageInterface $message): string
 	{
-		$return = '<pre class="code">';
-		if ($message === null) {
-			$return .= '<i>unknown</i>';
+		if (!$message) {
+			return '<i>unknown</i>';
+		}
 
-		} else {
-			foreach ($message->getHeaders() as $name => $values) {
-				foreach ($values as $value) {
-					$return .= "$name: $value\n";
-				}
+		$return = '';
+		foreach ($message->getHeaders() as $name => $values) {
+			foreach ($values as $value) {
+				$return .= "$name: $value\n";
 			}
 		}
-		$return .= '</pre>';
 		return $return;
 	}
 
 
-	public static function formatBody(?MessageInterface $message)
+	public static function formatBody(?MessageInterface $message): string
 	{
-		$truncated = false;
-		if ($message === null) {
-			$content = '<i>unknown</i>';
-
-		} else {
-			$body = $message->getBody();
-
-			if ($body->getSize() === 0) {
-				$content = '<i>empty</i>';
-
-			} else {
-				$body->rewind();
-				$maxLength = self::$maxBodyLength * 1024;
-
-				if ($body->getSize() > $maxLength) {
-					$content = $body->read($maxLength);
-					$truncated = true;
-
-				} else {
-					$content = $body->getContents();
-				}
-
-				if (preg_match('/[^\pL\pM\pN\pP\pS\pZ\n\r\t]/', $content)) {
-					$content = '<i>unprintable content</i>';
-
-				} elseif (self::$prettyPrint && strpos($message->getHeaderLine('Content-Type'), 'application/json') !== false) {
-					$content = htmlspecialchars(self::prettyPrintJson($content));
-
-				} else {
-					$content = htmlspecialchars($content);
-				}
-			}
+		if (!$message) {
+			return '<i>unknown</i>';
 		}
 
-		return '<pre class="code">' . $content . ($truncated ? "\n<i>(truncated...)</i>" : '') . '</pre>';
+		$body = $message->getBody();
+		if ($body->getSize() === 0) {
+			return '<i>empty</i>';
+		}
+
+		try {
+			$body->rewind();
+			$maxLength = self::$maxBodyLength * 1024;
+
+			if ($body->getSize() > $maxLength) {
+				$content = $body->read($maxLength);
+				$truncated = true;
+
+			} else {
+				$content = $body->getContents();
+				$truncated = false;
+			}
+
+		} catch (\Throwable $e) {
+			return '<i>unknown</i>';
+		}
+
+		if (preg_match('/[^\pL\pM\pN\pP\pS\pZ\n\r\t]/', $content)) {
+			return '<i>unprintable content</i>';
+		}
+
+		if (self::$prettyPrint && strpos($message->getHeaderLine('Content-Type'), 'application/json') !== false) {
+			$content = htmlspecialchars(self::prettyPrintJson($content));
+
+		} else {
+			$content = htmlspecialchars($content);
+		}
+
+		return $content . ($truncated ? "\n<i>(truncated...)</i>" : '');
 	}
 
 
 	// source: https://stackoverflow.com/a/9776726
-	public static function prettyPrintJson(string $json)
+	public static function prettyPrintJson(string $json): string
 	{
 		$result = '';
 		$level = 0;
