@@ -10,7 +10,7 @@ It will also pretty print the body when the content type is application/json.
 `composer require daku/nette-guzzle-bluescreen`
 
 ## Usage
-Register the extension in config.neon:
+Register the extension in config:
 ```neon
 extensions:
 	guzzleBluescreen: Daku\Nette\Guzzle\GuzzleBlueScreenExtension
