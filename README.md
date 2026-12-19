@@ -19,12 +19,13 @@ extensions:
 ## Configuration
 ```neon
 guzzleBluescreen:
-	# Set maximum body length (in kB) that will be logged, if exceeded the body will be truncted. Default is 100 kB.
+	# Set maximum body length (in kB) that will be logged, if exceeded the body will be truncated. Default is 100 kB.
 	maxBodyLength: 200
 	# Enable/disable pretty print of json responses. Default is true.
 	prettyPrint: false
 ```
 
 ## Requirements
-PHP >= 7.1\
-Nette >= 2.4
+PHP >= 8.1\
+Nette DI >= 3.1\
+Guzzle 7

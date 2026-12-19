@@ -8,35 +8,40 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use Nette\DI\CompilerExtension;
 use Nette\PhpGenerator\ClassType;
+use Nette\Schema\Expect;
+use Nette\Schema\Schema;
 use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\StreamInterface;
 use Tracy\Dumper;
 
+/**
+ * @property-read \stdClass $config
+ */
 class GuzzleBlueScreenExtension extends CompilerExtension
 {
 
-	/** @var int Max body lenght in kB, if exceeded it will be truncated. */
-	public static $maxBodyLength = 100;
+	/** Max body length in kB, if exceeded it will be truncated. */
+	public static float $maxBodyLength = 100;
 
-	public static $prettyPrint = true;
+	public static bool $prettyPrint = true;
 
 
-	public function loadConfiguration()
+	public function getConfigSchema(): Schema
 	{
-		$config = $this->validateConfig([
-			'maxBodyLength' => self::$maxBodyLength,
-			'prettyPrint' => self::$prettyPrint
+		return Expect::structure([
+			'maxBodyLength' => Expect::float(self::$maxBodyLength)->min(0),
+			'prettyPrint' => Expect::bool(self::$prettyPrint),
 		]);
-
-		self::$prettyPrint = $config['prettyPrint'];
-		self::$maxBodyLength = $config['maxBodyLength'];
 	}
 
 
-	public function afterCompile(ClassType $class)
+	public function afterCompile(ClassType $class): void
 	{
+		// the options must be set at runtime: the extension itself only runs when the container is compiled
 		$initialize = $class->getMethod('initialize');
-		$initialize->addBody("Tracy\Debugger::getBlueScreen()->addPanel(['" . self::class . "', 'renderException']);");
+		$initialize->addBody('\\' . self::class . '::$maxBodyLength = ?;', [(float) $this->config->maxBodyLength]);
+		$initialize->addBody('\\' . self::class . '::$prettyPrint = ?;', [$this->config->prettyPrint]);
+		$initialize->addBody('\Tracy\Debugger::getBlueScreen()->addPanel([\\' . self::class . '::class, \'renderException\']);');
 	}
 
 
@@ -68,7 +73,7 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 	{
 		// capture the metadata before formatBody() reads the stream, so it shows the original state (eof etc.)
 		try {
-			$metadata = $message ? $message->getBody()->getMetadata() : null;
+			$metadata = $message?->getBody()->getMetadata();
 		} catch (\Throwable $e) {
 			$metadata = get_class($e) . ': ' . $e->getMessage();
 		}
@@ -144,7 +149,7 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 			return '<i>Unprintable content</i>';
 		}
 
-		if (self::$prettyPrint && strpos($message->getHeaderLine('Content-Type'), 'application/json') !== false) {
+		if (self::$prettyPrint && str_contains($message->getHeaderLine('Content-Type'), 'application/json')) {
 			$content = htmlspecialchars(self::prettyPrintJson($content));
 
 		} else {
