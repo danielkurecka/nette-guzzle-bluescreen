@@ -9,6 +9,7 @@ use GuzzleHttp\Exception\RequestException;
 use Nette\DI\CompilerExtension;
 use Nette\PhpGenerator\ClassType;
 use Psr\Http\Message\MessageInterface;
+use Psr\Http\Message\StreamInterface;
 use Tracy\Dumper;
 
 class GuzzleBlueScreenExtension extends CompilerExtension
@@ -44,11 +45,11 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 		if ($e instanceof RequestException || $e instanceof ConnectException) {
 			$request = $e->getRequest();
 			$response = $e instanceof RequestException ? $e->getResponse() : null;
-			$methodLine = $request->getMethod() . ' ' . $request->getUri()->getPath() . ' HTTP/' . $request->getProtocolVersion() . " \n";
+			$methodLine = $request->getMethod() . ' ' . $request->getRequestTarget() . ' HTTP/' . $request->getProtocolVersion() . "\n";
 			$statusLine = $response ? 'HTTP/' . $response->getProtocolVersion() . ' ' . $response->getStatusCode() . ' ' . $response->getReasonPhrase() . "\n" : '';
-			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p><pre class="code">' . $methodLine . self::formatHeaders($request) . '</pre>';
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Reqest body:</b></p><pre class="code">' . self::formatBody($request) . '</pre>';
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p><pre class="code">' . $statusLine . self::formatHeaders($response) . '</pre>';
+			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p><pre class="code">' . htmlspecialchars($methodLine) . self::formatHeaders($request) . '</pre>';
+			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Request body:</b></p><pre class="code">' . self::formatBody($request) . '</pre>';
+			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p><pre class="code">' . htmlspecialchars($statusLine) . self::formatHeaders($response) . '</pre>';
 			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response body:</b></p><pre class="code">' . self::formatBody($response) . '</pre>';
 			if ($e->getHandlerContext()) {
 				$panel .= '<p><b>Handler context:</b></p>' . Dumper::toHtml($e->getHandlerContext());
@@ -66,13 +67,13 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 	public static function formatHeaders(?MessageInterface $message): string
 	{
 		if (!$message) {
-			return '<i>unknown</i>';
+			return '<i>Unknown</i>';
 		}
 
 		$return = '';
 		foreach ($message->getHeaders() as $name => $values) {
 			foreach ($values as $value) {
-				$return .= "$name: $value\n";
+				$return .= htmlspecialchars("$name: $value") . "\n";
 			}
 		}
 		return $return;
@@ -98,22 +99,26 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 				$incomplete = $body->tell() !== 0;
 			}
 
-			$maxLength = self::$maxBodyLength * 1024;
-
-			if ($body->getSize() > $maxLength) {
-				$content = $body->read($maxLength);
-				$truncated = true;
-
-			} else {
-				$content = $body->getContents();
-				$truncated = false;
+			$maxLength = (int) (self::$maxBodyLength * 1024);
+			$content = self::readStream($body, $maxLength + 1);
+			$truncated = strlen($content) > $maxLength;
+			if ($truncated) {
+				$content = substr($content, 0, $maxLength);
+				// the cut may split a multibyte character, drop its incomplete bytes
+				for ($i = 0; $i < 3 && !preg_match('//u', $content); $i++) {
+					$content = substr($content, 0, -1);
+				}
 			}
 
 		} catch (\Throwable $e) {
-			return '<i>Unknown - unable to read body stream; ' . get_class($e) . ': ' . $e->getMessage() . ')</i>';
+			return '<i>Unknown - unable to read body stream (' . htmlspecialchars(get_class($e) . ': ' . $e->getMessage()) . ')</i>';
 		}
 
-		if (preg_match('/[^\pL\pM\pN\pP\pS\pZ\n\r\t]/', $content)) {
+		if ($content === '') {
+			return $incomplete ? '<i>Body stream was already read and is not seekable</i>' : '<i>Empty</i>';
+		}
+
+		if (!preg_match('//u', $content) || preg_match('/[^\pL\pM\pN\pP\pS\pZ\n\r\t]/u', $content)) {
 			return '<i>Unprintable content</i>';
 		}
 
@@ -125,6 +130,23 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 		}
 
 		return ($incomplete ? "<i>(incomplete...)</i>\n\n" : '') . $content . ($truncated ? "\n\n<i>(truncated...)</i>" : '');
+	}
+
+
+	/**
+	 * Reads up to $length bytes; works also for streams with unknown size, where read() may return less than requested.
+	 */
+	private static function readStream(StreamInterface $body, int $length): string
+	{
+		$content = '';
+		while (!$body->eof() && strlen($content) < $length) {
+			$chunk = $body->read($length - strlen($content));
+			if ($chunk === '') {
+				break;
+			}
+			$content .= $chunk;
+		}
+		return $content;
 	}
 
 
