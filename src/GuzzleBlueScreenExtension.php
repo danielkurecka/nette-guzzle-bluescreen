@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Daku\Nette\Guzzle;
 
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Exception\TransferException;
 use Nette\DI\CompilerExtension;
 use Nette\PhpGenerator\ClassType;
 use Nette\Schema\Expect;
@@ -47,16 +46,19 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 
 	public static function renderException(?\Throwable $e): ?array
 	{
-		if ($e instanceof RequestException || $e instanceof ConnectException) {
+		// Guzzle 7: only RequestException and ConnectException carry the request, RequestException may have a response
+		// Guzzle 8: every TransferException carries the request, only ResponseException has a response
+		if ($e instanceof TransferException && method_exists($e, 'getRequest')) {
 			$request = $e->getRequest();
-			$response = $e instanceof RequestException ? $e->getResponse() : null;
+			$response = method_exists($e, 'getResponse') ? $e->getResponse() : null;
 			$methodLine = $request->getMethod() . ' ' . $request->getRequestTarget() . ' HTTP/' . $request->getProtocolVersion() . "\n";
 			$statusLine = $response ? 'HTTP/' . $response->getProtocolVersion() . ' ' . $response->getStatusCode() . ' ' . $response->getReasonPhrase() . "\n" : '';
 			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p><pre class="code">' . htmlspecialchars($methodLine) . self::formatHeaders($request) . '</pre>';
 			$panel .= self::renderBody('Request', $request);
 			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p><pre class="code">' . htmlspecialchars($statusLine) . self::formatHeaders($response) . '</pre>';
 			$panel .= self::renderBody('Response', $response);
-			if ($e->getHandlerContext()) {
+			// removed in Guzzle 8
+			if (method_exists($e, 'getHandlerContext') && $e->getHandlerContext()) {
 				$panel .= '<p><b>Handler context:</b></p>' . Dumper::toHtml($e->getHandlerContext());
 			}
 			return ['tab' => 'Guzzle', 'panel' => $panel];

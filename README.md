@@ -28,4 +28,4 @@ guzzleBluescreen:
 ## Requirements
 PHP >= 8.1\
 Nette DI >= 3.1\
-Guzzle 7
+Guzzle 7 or 8
