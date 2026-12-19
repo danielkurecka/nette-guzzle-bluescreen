@@ -48,19 +48,38 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 			$methodLine = $request->getMethod() . ' ' . $request->getRequestTarget() . ' HTTP/' . $request->getProtocolVersion() . "\n";
 			$statusLine = $response ? 'HTTP/' . $response->getProtocolVersion() . ' ' . $response->getStatusCode() . ' ' . $response->getReasonPhrase() . "\n" : '';
 			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p><pre class="code">' . htmlspecialchars($methodLine) . self::formatHeaders($request) . '</pre>';
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Request body:</b></p><pre class="code">' . self::formatBody($request) . '</pre>';
+			$panel .= self::renderBody('Request', $request);
 			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p><pre class="code">' . htmlspecialchars($statusLine) . self::formatHeaders($response) . '</pre>';
-			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response body:</b></p><pre class="code">' . self::formatBody($response) . '</pre>';
+			$panel .= self::renderBody('Response', $response);
 			if ($e->getHandlerContext()) {
 				$panel .= '<p><b>Handler context:</b></p>' . Dumper::toHtml($e->getHandlerContext());
-			}
-
-			if ($response) {
-				$panel .= '<p><b>Response body stream metadata:</b></p>' . Dumper::toHtml($response->getBody()->getMetadata());
 			}
 			return ['tab' => 'Guzzle', 'panel' => $panel];
 		}
 		return null;
+	}
+
+
+	/**
+	 * Renders the body section followed by the body stream metadata. The metadata is collapsed,
+	 * unless reading the body had problems (stream not seekable or not readable).
+	 */
+	private static function renderBody(string $label, ?MessageInterface $message): string
+	{
+		// capture the metadata before formatBody() reads the stream, so it shows the original state (eof etc.)
+		try {
+			$metadata = $message ? $message->getBody()->getMetadata() : null;
+		} catch (\Throwable $e) {
+			$metadata = get_class($e) . ': ' . $e->getMessage();
+		}
+
+		$html = '<p><b data-tracy-ref="^+" class="tracy-toggle">' . $label . ' body:</b></p><pre class="code">' . self::formatBody($message, $problem) . '</pre>';
+		if ($message) {
+			$collapsed = $problem ? '' : ' tracy-collapsed';
+			$html .= '<p><b data-tracy-ref="^+" class="tracy-toggle' . $collapsed . '">' . $label . ' body stream metadata:</b></p>'
+				. '<div class="' . trim($collapsed) . '">' . Dumper::toHtml($metadata) . '</div>';
+		}
+		return $html;
 	}
 
 
@@ -80,22 +99,24 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 	}
 
 
-	public static function formatBody(?MessageInterface $message): string
+	/**
+	 * @param bool|null $problem set to true when the stream is not seekable or could not be read
+	 */
+	public static function formatBody(?MessageInterface $message, ?bool &$problem = null): string
 	{
+		$problem = false;
 		if (!$message) {
 			return '<i>Unknown</i>';
 		}
 
+		// don't trust getSize() === 0 for an early return, e.g. socket streams report 0
 		$body = $message->getBody();
-		if ($body->getSize() === 0) {
-			return '<i>Empty</i>';
-		}
-
 		try {
 			if ($body->isSeekable()) {
 				$body->rewind();
 				$incomplete = false;
 			} else {
+				$problem = true;
 				$incomplete = $body->tell() !== 0;
 			}
 
@@ -111,6 +132,7 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 			}
 
 		} catch (\Throwable $e) {
+			$problem = true;
 			return '<i>Unknown - unable to read body stream (' . htmlspecialchars(get_class($e) . ': ' . $e->getMessage()) . ')</i>';
 		}
 
