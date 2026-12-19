@@ -45,13 +45,17 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 			$request = $e->getRequest();
 			$response = $e instanceof RequestException ? $e->getResponse() : null;
 			$methodLine = $request->getMethod() . ' ' . $request->getUri()->getPath() . ' HTTP/' . $request->getProtocolVersion() . " \n";
-			$statusLine = $response ? $response->getStatusCode() . ' ' . $response->getReasonPhrase() . "\n" : '';
+			$statusLine = $response ? 'HTTP/' . $response->getProtocolVersion() . ' ' . $response->getStatusCode() . ' ' . $response->getReasonPhrase() . "\n" : '';
 			$panel = '<p><b data-tracy-ref="^+" class="tracy-toggle">Request headers:</b></p><pre class="code">' . $methodLine . self::formatHeaders($request) . '</pre>';
 			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Reqest body:</b></p><pre class="code">' . self::formatBody($request) . '</pre>';
 			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response headers:</b></p><pre class="code">' . $statusLine . self::formatHeaders($response) . '</pre>';
 			$panel .= '<p><b data-tracy-ref="^+" class="tracy-toggle">Response body:</b></p><pre class="code">' . self::formatBody($response) . '</pre>';
 			if ($e->getHandlerContext()) {
 				$panel .= '<p><b>Handler context:</b></p>' . Dumper::toHtml($e->getHandlerContext());
+			}
+
+			if ($response) {
+				$panel .= '<p><b>Response body stream metadata:</b></p>' . Dumper::toHtml($response->getBody()->getMetadata());
 			}
 			return ['tab' => 'Guzzle', 'panel' => $panel];
 		}
@@ -78,16 +82,22 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 	public static function formatBody(?MessageInterface $message): string
 	{
 		if (!$message) {
-			return '<i>unknown</i>';
+			return '<i>Unknown</i>';
 		}
 
 		$body = $message->getBody();
 		if ($body->getSize() === 0) {
-			return '<i>empty</i>';
+			return '<i>Empty</i>';
 		}
 
 		try {
-			$body->rewind();
+			if ($body->isSeekable()) {
+				$body->rewind();
+				$incomplete = false;
+			} else {
+				$incomplete = $body->tell() !== 0;
+			}
+
 			$maxLength = self::$maxBodyLength * 1024;
 
 			if ($body->getSize() > $maxLength) {
@@ -100,11 +110,11 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 			}
 
 		} catch (\Throwable $e) {
-			return '<i>unknown</i>';
+			return '<i>Unknown - unable to read body stream; ' . get_class($e) . ': ' . $e->getMessage() . ')</i>';
 		}
 
 		if (preg_match('/[^\pL\pM\pN\pP\pS\pZ\n\r\t]/', $content)) {
-			return '<i>unprintable content</i>';
+			return '<i>Unprintable content</i>';
 		}
 
 		if (self::$prettyPrint && strpos($message->getHeaderLine('Content-Type'), 'application/json') !== false) {
@@ -114,7 +124,7 @@ class GuzzleBlueScreenExtension extends CompilerExtension
 			$content = htmlspecialchars($content);
 		}
 
-		return $content . ($truncated ? "\n<i>(truncated...)</i>" : '');
+		return ($incomplete ? "<i>(incomplete...)</i>\n\n" : '') . $content . ($truncated ? "\n\n<i>(truncated...)</i>" : '');
 	}
 
 
